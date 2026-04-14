@@ -1,0 +1,97 @@
+import streamlit as st
+import sqlite3
+from database import get_connection, hash_password
+
+def login_page():
+    st.markdown("### 🔐 Ingia kwenye Mfumo")
+    
+    username = st.text_input("Jina la Mtumiaji", placeholder="Weka jina lako...", key="login_user")
+    password = st.text_input("Nywila", type="password", placeholder="Weka nywila...", key="login_pass")
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("🚀 Ingia", use_container_width=True):
+            if username and password:
+                user = authenticate(username, password)
+                if user:
+                    st.session_state.logged_in = True
+                    st.session_state.user_role = user['role']
+                    st.session_state.username = user['username']
+                    st.session_state.user_id = user['id']
+                    st.session_state.full_name = user['full_name']
+                    st.success(f"✅ Karibu {user['full_name'] or username}!")
+                    st.rerun()
+                else:
+                    st.error("❌ Jina au nywila si sahihi!")
+            else:
+                st.warning("⚠️ Jaza sehemu zote!")
+    
+    st.markdown("---")
+    st.markdown("""
+    <div style='background: rgba(125,218,88,0.1); border: 1px solid rgba(125,218,88,0.3); 
+    border-radius: 10px; padding: 0.8rem; margin-top: 1rem;'>
+        <b style='color:#7dda58;'>🛡️ Akaunti ya Admin ya Mfano:</b><br>
+        <span style='color:#a8d5a2;'>Jina: <b>admin</b> | Nywila: <b>admin123</b></span>
+    </div>
+    """, unsafe_allow_html=True)
+
+def register_page():
+    st.markdown("### 📝 Fungua Akaunti Mpya")
+    
+    full_name = st.text_input("Jina Kamili", placeholder="Mfano: Juma Mwalimu", key="reg_name")
+    username = st.text_input("Jina la Mtumiaji", placeholder="Chagua jina la kipekee...", key="reg_user")
+    email = st.text_input("Barua Pepe (Hiari)", placeholder="mkulima@gmail.com", key="reg_email")
+    phone = st.text_input("Nambari ya Simu", placeholder="0712345678", key="reg_phone")
+    
+    regions = ["Arusha", "Dar es Salaam", "Dodoma", "Geita", "Iringa", "Kagera",
+               "Katavi", "Kigoma", "Kilimanjaro", "Lindi", "Manyara", "Mara",
+               "Mbeya", "Morogoro", "Mtwara", "Mwanza", "Njombe", "Pwani",
+               "Rukwa", "Ruvuma", "Shinyanga", "Simiyu", "Singida", "Tabora", "Tanga"]
+    region = st.selectbox("Mkoa", regions, key="reg_region")
+    
+    password = st.text_input("Nywila", type="password", placeholder="Angalau herufi 6...", key="reg_pass")
+    confirm = st.text_input("Thibitisha Nywila", type="password", placeholder="Rudia nywila...", key="reg_confirm")
+    
+    if st.button("✅ Jisajili Sasa", use_container_width=True):
+        if not all([full_name, username, password, confirm]):
+            st.error("❌ Jaza sehemu zote zinazohitajika!")
+        elif password != confirm:
+            st.error("❌ Nywila hazifanani!")
+        elif len(password) < 6:
+            st.error("❌ Nywila lazima iwe na herufi 6 au zaidi!")
+        else:
+            success, msg = register_user(username, password, full_name, email, phone, region)
+            if success:
+                st.success(f"✅ {msg}")
+                st.balloons()
+            else:
+                st.error(f"❌ {msg}")
+
+def authenticate(username, password):
+    conn = get_connection()
+    user = conn.execute(
+        "SELECT * FROM users WHERE username=? AND password=?",
+        (username, hash_password(password))
+    ).fetchone()
+    conn.close()
+    return user
+
+def register_user(username, password, full_name, email, phone, region):
+    conn = get_connection()
+    try:
+        conn.execute("""
+        INSERT INTO users (username, password, full_name, email, phone, region, role)
+        VALUES (?, ?, ?, ?, ?, ?, 'farmer')
+        """, (username, hash_password(password), full_name, email, phone, region))
+        conn.commit()
+        conn.close()
+        return True, f"Akaunti ya {full_name} imefunguliwa! Sasa ingia."
+    except sqlite3.IntegrityError:
+        conn.close()
+        return False, "Jina hilo la mtumiaji tayari lipo. Chagua jingine!"
+
+def logout():
+    st.session_state.logged_in = False
+    st.session_state.user_role = None
+    st.session_state.username = None
+    st.session_state.user_id = None
