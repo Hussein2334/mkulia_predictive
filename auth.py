@@ -51,18 +51,26 @@ def login_page():
                         import random
                         import string
                         new_password = ''.join(random.choices(string.ascii_letters + string.digits, k=8))
+                        hashed_password = hash_password(new_password)
+                        
                         conn = get_connection()
                         conn.execute(
                             "UPDATE users SET password=? WHERE username=?",
-                            (hash_password(new_password), fp_username)
+                            (hashed_password, fp_username)
                         )
                         conn.commit()
                         conn.close()
-                        st.success(f"""
-                        ✅ Nywila mpya imetengenezwa!
-                        Nywila yako mpya: **{new_password}**
-                        Tafadhali badilisha baada ya kuingia.
-                        """)
+                        
+                        # Display new password clearly
+                        st.markdown(f"""
+                        <div style='background: #56ab2f20; border: 2px solid #56ab2f; border-radius: 10px; padding: 1rem; margin-top: 1rem; text-align: center;'>
+                            <span style='color: #7dda58; font-size: 1.2rem;'>✅ NYWILA MPYA IMETENGENEZWA!</span><br>
+                            <span style='color: #a8d5a2;'>Jina la mtumiaji: <b>{fp_username}</b></span><br>
+                            <span style='color: #a8d5a2;'>Nywila mpya: <b style='font-size: 1.4rem; color: #f9ca24;'>{new_password}</b></span><br><br>
+                            <span style='color: #ff6b6b;'>⚠️ Tafadhali nakili nywila hii kwa usahihi kisha ibadilishe baada ya kuingia!</span>
+                        </div>
+                        """, unsafe_allow_html=True)
+                        
                         st.session_state.show_forgot_password = False
                     else:
                         st.error("❌ Jina la mtumiaji au barua pepe si sahihi!")
@@ -109,28 +117,47 @@ def register_page():
                 st.error(f"❌ {msg}")
 
 def authenticate(username, password):
+    """Authenticate user with proper password hashing"""
     conn = get_connection()
-    # Special case for default admin
+    
+    # First, get the user by username only
+    user = conn.execute(
+        "SELECT * FROM users WHERE username=?", (username,)
+    ).fetchone()
+    
+    if user is None:
+        conn.close()
+        return None
+    
+    # For admin special case (admin123 is default)
     if username == 'admin' and password == 'admin123':
-        user = conn.execute(
-            "SELECT * FROM users WHERE username=?", (username,)
-        ).fetchone()
         conn.close()
         return user
-    user = conn.execute(
-        "SELECT * FROM users WHERE username=? AND password=?",
-        (username, hash_password(password))
-    ).fetchone()
+    
+    # Hash the provided password
+    hashed_input = hash_password(password)
+    
+    # Check if hashed password matches
+    if user['password'] == hashed_input:
+        conn.close()
+        return user
+    
+    # Debug: Print to terminal to see what's happening
+    print(f"Login attempt for user: {username}")
+    print(f"Stored hash: {user['password'][:20]}...")
+    print(f"Input hash: {hashed_input[:20]}...")
+    
     conn.close()
-    return user
+    return None
 
 def register_user(username, password, full_name, email, phone, region):
     conn = get_connection()
     try:
+        hashed = hash_password(password)
         conn.execute("""
         INSERT INTO users (username, password, full_name, email, phone, region, role)
         VALUES (?, ?, ?, ?, ?, ?, 'farmer')
-        """, (username, hash_password(password), full_name, email, phone, region))
+        """, (username, hashed, full_name, email, phone, region))
         conn.commit()
         conn.close()
         return True, f"Akaunti ya {full_name} imefunguliwa! Sasa ingia."
