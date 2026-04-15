@@ -4,8 +4,8 @@ import math
 # Crop database with detailed info
 CROP_DATA = {
     "Mahindi": {
-        "yield_per_ha": (2.5, 6.0),  # tons per hectare
-        "cost_per_ha": 350000,        # TZS
+        "yield_per_ha": (2.5, 6.0),
+        "cost_per_ha": 350000,
         "base_price_kg": 450,
         "water_need": "Medium",
         "growing_days": 120,
@@ -134,7 +134,6 @@ SEASON_SCORES = {
 }
 
 def calculate_weather_score(region):
-    """Simulate weather score based on region"""
     weather_map = {
         "Morogoro": 0.88, "Kilimanjaro": 0.85, "Kagera": 0.90,
         "Iringa": 0.82, "Mbeya": 0.87, "Arusha": 0.80,
@@ -153,14 +152,12 @@ def predict_crop(crop_name, area_ha, soil_type, irrigation, fertilizer, season, 
     
     crop = CROP_DATA[crop_name]
     
-    # Calculate factor scores
     soil_score = SOIL_SCORES.get(soil_type, 0.70)
     irrigation_score = IRRIGATION_SCORES.get(irrigation, 0.70)
     fertilizer_score = FERTILIZER_SCORES.get(fertilizer, 0.70)
     season_score = SEASON_SCORES.get(season, 0.75)
     weather_score = calculate_weather_score(region)
     
-    # Overall productivity factor
     productivity = (
         soil_score * 0.25 +
         irrigation_score * 0.25 +
@@ -169,19 +166,16 @@ def predict_crop(crop_name, area_ha, soil_type, irrigation, fertilizer, season, 
         weather_score * 0.15
     )
     
-    # Yield calculation
     min_yield, max_yield = crop["yield_per_ha"]
     base_yield = min_yield + (max_yield - min_yield) * productivity
     actual_yield = base_yield * area_ha
     
-    # Financial calculations
     price_kg = crop["base_price_kg"] * (1 + random.uniform(-0.1, 0.15))
-    revenue = actual_yield * 1000 * price_kg  # convert tons to kg
+    revenue = actual_yield * 1000 * price_kg
     cost = crop["cost_per_ha"] * area_ha * (1 + random.uniform(-0.05, 0.10))
     profit = revenue - cost
     roi = (profit / cost * 100) if cost > 0 else 0
     
-    # Risk calculation
     risk_base = crop["risk_base"]
     risk_adjustments = 0
     
@@ -206,7 +200,6 @@ def predict_crop(crop_name, area_ha, soil_type, irrigation, fertilizer, season, 
         risk_level = "Hatari Sana (Very High)"
         risk_color = "🔴"
     
-    # Generate recommendations
     recommendations = []
     if soil_score < 0.75:
         recommendations.append("Boresha udongo kwa kutumia mboji na samadi")

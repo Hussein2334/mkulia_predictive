@@ -5,12 +5,57 @@ from plotly.subplots import make_subplots
 import pandas as pd
 from datetime import datetime, timedelta
 from prediction_engine import predict_crop, compare_crops, get_crop_list, SOIL_SCORES, IRRIGATION_SCORES, FERTILIZER_SCORES, SEASON_SCORES
-from database import save_prediction, save_crop, get_user_crops, get_user_predictions, get_market_prices
+from database import (
+    save_prediction, save_crop, get_user_crops, get_user_predictions, 
+    get_market_prices, update_crop, delete_crop, delete_prediction,
+    update_user, get_user_by_id
+)
 
 REGIONS = ["Arusha", "Dar es Salaam", "Dodoma", "Geita", "Iringa", "Kagera",
            "Katavi", "Kigoma", "Kilimanjaro", "Lindi", "Manyara", "Mara",
            "Mbeya", "Morogoro", "Mtwara", "Mwanza", "Njombe", "Pwani",
            "Rukwa", "Ruvuma", "Shinyanga", "Simiyu", "Singida", "Tabora", "Tanga"]
+
+def paginate_data(data, page, items_per_page=10):
+    start_idx = (page - 1) * items_per_page
+    end_idx = start_idx + items_per_page
+    return data[start_idx:end_idx], len(data)
+
+def pagination_controls(total_items, items_per_page, current_page, key_prefix=""):
+    total_pages = max(1, (total_items + items_per_page - 1) // items_per_page)
+    
+    if total_pages <= 1:
+        return current_page
+    
+    st.markdown('<div class="pagination-container">', unsafe_allow_html=True)
+    
+    cols = st.columns(min(total_pages + 2, 7))
+    col_idx = 0
+    
+    with cols[col_idx]:
+        if st.button("◀", key=f"{key_prefix}_prev"):
+            return max(1, current_page - 1)
+    col_idx += 1
+    
+    start_page = max(1, current_page - 2)
+    end_page = min(total_pages, current_page + 2)
+    
+    for page_num in range(start_page, end_page + 1):
+        with cols[col_idx]:
+            if page_num == current_page:
+                st.markdown(f'<div class="pagination-btn pagination-active">{page_num}</div>', unsafe_allow_html=True)
+            else:
+                if st.button(str(page_num), key=f"{key_prefix}_page_{page_num}"):
+                    return page_num
+        col_idx += 1
+    
+    if col_idx < len(cols):
+        with cols[col_idx]:
+            if st.button("▶", key=f"{key_prefix}_next"):
+                return min(total_pages, current_page + 1)
+    
+    st.markdown('</div>', unsafe_allow_html=True)
+    return current_page
 
 def farmer_dashboard():
     user_id = st.session_state.user_id
@@ -24,25 +69,38 @@ def farmer_dashboard():
     </div>
     """, unsafe_allow_html=True)
 
-    tabs = st.tabs(["🏠 Muhtasari", "🔮 Utabiri wa Mazao", "📊 Linganisha Mazao", 
-                    "🌾 Mazao Yangu", "💰 Bei za Soko", "📈 Takwimu zangu"])
+    col1, col2, col3, col4, col5, col6 = st.columns(6)
+    menu_options = [
+        ("🏠", "Muhtasari", "overview"),
+        ("🔮", "Utabiri", "predict"),
+        ("📊", "Linganisha", "compare"),
+        ("🌾", "Mazao Yangu", "crops"),
+        ("💰", "Bei za Soko", "market"),
+        ("📈", "Takwimu", "stats"),
+    ]
     
-    with tabs[0]:
+    current_tab = st.session_state.get('farmer_tab', 'overview')
+    
+    for idx, (icon, label, key) in enumerate(menu_options):
+        with eval(f"col{idx+1}"):
+            if st.button(f"{icon} {label}", use_container_width=True, key=f"farmer_menu_{key}"):
+                current_tab = key
+                st.session_state.farmer_tab = key
+                st.rerun()
+    
+    st.markdown("---")
+    
+    if current_tab == "overview":
         show_farmer_overview(user_id)
-    
-    with tabs[1]:
+    elif current_tab == "predict":
         show_prediction_tab(user_id)
-    
-    with tabs[2]:
+    elif current_tab == "compare":
         show_comparison_tab()
-    
-    with tabs[3]:
+    elif current_tab == "crops":
         show_my_crops(user_id)
-    
-    with tabs[4]:
+    elif current_tab == "market":
         show_market_prices()
-    
-    with tabs[5]:
+    elif current_tab == "stats":
         show_my_stats(user_id)
 
 def show_farmer_overview(user_id):
@@ -75,8 +133,8 @@ def show_farmer_overview(user_id):
         col1, col2 = st.columns(2)
         
         with col1:
-            # Recent predictions chart
-            df = pd.DataFrame([dict(p) for p in predictions[-10:]])
+            predictions_list = [dict(p) for p in predictions[-10:]]
+            df = pd.DataFrame(predictions_list)
             fig = go.Figure()
             fig.add_trace(go.Bar(
                 x=df['crop_name'], y=df['predicted_profit']/1000000,
@@ -97,10 +155,13 @@ def show_farmer_overview(user_id):
             st.plotly_chart(fig, use_container_width=True)
         
         with col2:
-            # Risk distribution pie
             risk_counts = {}
             for p in predictions:
-                r = p['risk_level'].split('(')[0].strip().split(' ')[-1].strip()
+                risk_text = p['risk_level']
+                if '(' in risk_text:
+                    r = risk_text.split('(')[0].strip().split(' ')[-1].strip()
+                else:
+                    r = risk_text.split(' ')[-1].strip() if ' ' in risk_text else risk_text
                 risk_counts[r] = risk_counts.get(r, 0) + 1
             
             fig2 = go.Figure(go.Pie(
@@ -156,14 +217,13 @@ def show_prediction_tab(user_id):
             if result:
                 st.session_state.last_prediction = result
                 
-                # Save to DB
                 data = result.copy()
                 data['crop_id'] = None
                 save_prediction(user_id, data)
                 
                 st.success("✅ Utabiri umekamilika!")
                 
-                # Results display
+                profit_color = "#56ab2f" if result["predicted_profit"] > 0 else "#eb4d4b"
                 st.markdown(f"""
                 <div style='background: rgba(125,218,88,0.08); border: 2px solid rgba(125,218,88,0.4); 
                 border-radius: 16px; padding: 1.5rem;'>
@@ -183,7 +243,7 @@ def show_prediction_tab(user_id):
                         </div>
                         <div style='background:rgba(255,255,255,0.05); border-radius:10px; padding:0.8rem;'>
                             <div style='color:#6b9e6b; font-size:0.8rem;'>📈 Faida/Hasara</div>
-                            <div style='color:{"#56ab2f" if result["predicted_profit"] > 0 else "#eb4d4b"}; font-size:1.4rem; font-weight:700;'>
+                            <div style='color:{profit_color}; font-size:1.4rem; font-weight:700;'>
                                 TZS {result["predicted_profit"]:,.0f}
                             </div>
                         </div>
@@ -200,92 +260,6 @@ def show_prediction_tab(user_id):
                 st.markdown("**💡 Mapendekezo:**")
                 for rec in result['recommendation'].split(' | '):
                     st.markdown(f"→ {rec}")
-    
-    # Charts for last prediction
-    if 'last_prediction' in st.session_state:
-        result = st.session_state.last_prediction
-        st.markdown("---")
-        st.markdown("### 📊 Grafu za Uchambuzi")
-        
-        col1, col2, col3 = st.columns(3)
-        
-        with col1:
-            # Scores radar chart
-            categories = ['Udongo', 'Maji', 'Mbolea', 'Hali ya Hewa', 'Soko']
-            values = [result['soil_score'], 
-                     result.get('irrigation_score', 75),
-                     result.get('fertilizer_score', 75),
-                     result['weather_score'],
-                     result['market_score']]
-            
-            fig = go.Figure(go.Scatterpolar(
-                r=values + [values[0]],
-                theta=categories + [categories[0]],
-                fill='toself',
-                fillcolor='rgba(125,218,88,0.2)',
-                line=dict(color='#7dda58', width=2),
-                marker=dict(color='#7dda58'),
-            ))
-            fig.update_layout(
-                polar=dict(
-                    bgcolor='rgba(0,0,0,0)',
-                    radialaxis=dict(visible=True, range=[0, 100], gridcolor='rgba(125,218,88,0.2)', color='#6b9e6b'),
-                    angularaxis=dict(gridcolor='rgba(125,218,88,0.2)', color='#a8d5a2'),
-                ),
-                paper_bgcolor='rgba(0,0,0,0)',
-                font=dict(color='#a8d5a2'),
-                title=dict(text="🎯 Alama za Sababu", font=dict(color='#7dda58')),
-                height=300,
-                showlegend=False,
-            )
-            st.plotly_chart(fig, use_container_width=True)
-        
-        with col2:
-            # Financial breakdown
-            labels = ['Gharama', 'Faida']
-            values_fin = [result['predicted_cost'], max(result['predicted_profit'], 0)]
-            colors = ['#f0932b', '#56ab2f']
-            
-            fig2 = go.Figure(go.Pie(
-                labels=labels, values=values_fin,
-                marker=dict(colors=colors), hole=0.4,
-                textfont=dict(color='white'),
-            ))
-            fig2.update_layout(
-                title=dict(text="💰 Mgawanyo wa Fedha", font=dict(color='#7dda58')),
-                paper_bgcolor='rgba(0,0,0,0)',
-                font=dict(color='#a8d5a2'),
-                height=300,
-                legend=dict(font=dict(color='#a8d5a2')),
-            )
-            st.plotly_chart(fig2, use_container_width=True)
-        
-        with col3:
-            # Risk gauge
-            fig3 = go.Figure(go.Indicator(
-                mode="gauge+number",
-                value=result['risk_score'],
-                title={'text': "⚠️ Kiwango cha Hatari (%)", 'font': {'color': '#7dda58'}},
-                gauge={
-                    'axis': {'range': [0, 100], 'tickcolor': '#a8d5a2'},
-                    'bar': {'color': '#7dda58'},
-                    'bgcolor': 'rgba(0,0,0,0)',
-                    'steps': [
-                        {'range': [0, 30], 'color': 'rgba(86,171,47,0.3)'},
-                        {'range': [30, 50], 'color': 'rgba(249,202,36,0.3)'},
-                        {'range': [50, 70], 'color': 'rgba(240,147,43,0.3)'},
-                        {'range': [70, 100], 'color': 'rgba(235,77,75,0.3)'},
-                    ],
-                    'threshold': {'line': {'color': 'white', 'width': 3}, 'thickness': 0.75, 'value': result['risk_score']},
-                },
-                number={'font': {'color': '#7dda58'}},
-            ))
-            fig3.update_layout(
-                paper_bgcolor='rgba(0,0,0,0)',
-                font=dict(color='#a8d5a2'),
-                height=300,
-            )
-            st.plotly_chart(fig3, use_container_width=True)
 
 def show_comparison_tab():
     st.markdown("### 📊 Linganisha Mazao Yote")
@@ -345,44 +319,9 @@ def show_comparison_tab():
             )
             st.plotly_chart(fig2, use_container_width=True)
         
-        col3, col4 = st.columns(2)
-        
-        with col3:
-            fig3 = px.bar(
-                df.sort_values('roi_percent', ascending=True).tail(10),
-                x='roi_percent', y='crop_name',
-                orientation='h',
-                color='roi_percent',
-                color_continuous_scale=['#f9ca24', '#56ab2f'],
-                title="📈 ROI (%) kwa Kila Zao",
-            )
-            fig3.update_layout(
-                paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-                font=dict(color='#a8d5a2'), title_font=dict(color='#7dda58'),
-                xaxis=dict(gridcolor='rgba(125,218,88,0.1)', title="ROI (%)"),
-                yaxis=dict(gridcolor='rgba(125,218,88,0.1)'),
-                coloraxis_showscale=False, height=380,
-            )
-            st.plotly_chart(fig3, use_container_width=True)
-        
-        with col4:
-            fig4 = px.treemap(
-                df, path=['crop_name'], values='predicted_yield',
-                color='predicted_profit',
-                color_continuous_scale=['#eb4d4b', '#f9ca24', '#56ab2f'],
-                title="🌾 Mavuno Yanayotarajiwa (Tone)",
-            )
-            fig4.update_layout(
-                paper_bgcolor='rgba(0,0,0,0)',
-                font=dict(color='white'), title_font=dict(color='#7dda58'),
-                height=380,
-            )
-            st.plotly_chart(fig4, use_container_width=True)
-        
-        # Top recommendations
         st.markdown("### 🏆 Mazao Bora Zaidi")
-        for i, row in df[:3].iterrows():
-            emoji = ["🥇", "🥈", "🥉"][df.index.get_loc(i)]
+        for i, row in df.head(3).iterrows():
+            emoji = ["🥇", "🥈", "🥉"][list(df.head(3).index).index(i)]
             col_a, col_b, col_c, col_d = st.columns(4)
             with col_a:
                 st.markdown(f"**{emoji} {row['crop_name']}**")
@@ -423,29 +362,90 @@ def show_my_crops(user_id):
     
     crops = get_user_crops(user_id)
     if crops:
-        df = pd.DataFrame([dict(c) for c in crops])
+        crops_list = [dict(crop) for crop in crops]
         
-        fig = px.bar(df, x='crop_name', y='area_hectares', color='season',
-                    title="📊 Mazao Yangu kwa Eneo",
-                    labels={'crop_name': 'Zao', 'area_hectares': 'Hekta', 'season': 'Msimu'},
-                    color_discrete_sequence=['#56ab2f', '#a8e063', '#f9ca24', '#f0932b'])
-        fig.update_layout(
-            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-            font=dict(color='#a8d5a2'), title_font=dict(color='#7dda58'),
-            xaxis=dict(gridcolor='rgba(125,218,88,0.1)'),
-            yaxis=dict(gridcolor='rgba(125,218,88,0.1)'),
-            legend=dict(font=dict(color='#a8d5a2')),
-        )
-        st.plotly_chart(fig, use_container_width=True)
+        if 'edit_crop_id' in st.session_state:
+            crop_to_edit = next((c for c in crops_list if c['id'] == st.session_state.edit_crop_id), None)
+            if crop_to_edit:
+                with st.expander("✏️ Hariri Zao", expanded=True):
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        edit_crop_name = st.selectbox("Zao", get_crop_list(), 
+                                                      index=get_crop_list().index(crop_to_edit['crop_name']) if crop_to_edit['crop_name'] in get_crop_list() else 0)
+                        edit_area = st.number_input("Eneo (Hekta)", value=float(crop_to_edit['area_hectares']))
+                        edit_planting = st.date_input("Tarehe ya Kupanda", 
+                                                      value=pd.to_datetime(crop_to_edit['planting_date']).date() if crop_to_edit.get('planting_date') else datetime.today())
+                    with col2:
+                        edit_soil = st.selectbox("Udongo", list(SOIL_SCORES.keys()), 
+                                                 index=list(SOIL_SCORES.keys()).index(crop_to_edit['soil_type']) if crop_to_edit.get('soil_type') in SOIL_SCORES else 0)
+                        edit_irrigation = st.selectbox("Umwagiliaji", list(IRRIGATION_SCORES.keys()), 
+                                                       index=list(IRRIGATION_SCORES.keys()).index(crop_to_edit['irrigation']) if crop_to_edit.get('irrigation') in IRRIGATION_SCORES else 0)
+                        edit_fertilizer = st.selectbox("Mbolea", list(FERTILIZER_SCORES.keys()), 
+                                                       index=list(FERTILIZER_SCORES.keys()).index(crop_to_edit['fertilizer']) if crop_to_edit.get('fertilizer') in FERTILIZER_SCORES else 0)
+                        edit_season = st.selectbox("Msimu", list(SEASON_SCORES.keys()), 
+                                                   index=list(SEASON_SCORES.keys()).index(crop_to_edit['season']) if crop_to_edit.get('season') in SEASON_SCORES else 0)
+                    
+                    col_a, col_b = st.columns(2)
+                    with col_a:
+                        if st.button("💾 Hifadhi Mabadiliko"):
+                            update_crop(crop_to_edit['id'], edit_crop_name, edit_area, str(edit_planting), 
+                                       str(crop_to_edit.get('expected_harvest', '')), edit_soil, edit_irrigation, edit_fertilizer, edit_season)
+                            st.success("✅ Zao limehaririwa!")
+                            del st.session_state.edit_crop_id
+                            st.rerun()
+                    with col_b:
+                        if st.button("❌ Ghairi"):
+                            del st.session_state.edit_crop_id
+                            st.rerun()
         
-        st.dataframe(
-            df[['crop_name', 'area_hectares', 'planting_date', 'expected_harvest', 'season', 'status']].rename(columns={
-                'crop_name': 'Zao', 'area_hectares': 'Hekta', 'planting_date': 'Kupanda',
-                'expected_harvest': 'Kuvuna', 'season': 'Msimu', 'status': 'Hali'
-            }),
-            use_container_width=True,
-            hide_index=True,
-        )
+        page = st.session_state.get('crops_page', 1)
+        items_per_page = 5
+        
+        paginated_crops, total = paginate_data(crops_list, page, items_per_page)
+        
+        for crop in paginated_crops:
+            with st.container():
+                col1, col2, col3, col4, col5 = st.columns([3, 2, 2, 1, 1])
+                with col1:
+                    st.markdown(f"**🌾 {crop.get('crop_name', '-')}**")
+                with col2:
+                    st.markdown(f"📐 {crop.get('area_hectares', 0)} Hekta")
+                with col3:
+                    st.markdown(f"🌦️ {crop.get('season', '-')}")
+                with col4:
+                    if st.button("✏️", key=f"edit_crop_{crop['id']}"):
+                        st.session_state.edit_crop_id = crop['id']
+                        st.rerun()
+                with col5:
+                    if st.button("🗑️", key=f"delete_crop_{crop['id']}"):
+                        if st.session_state.get(f'confirm_delete_crop_{crop["id"]}', False):
+                            delete_crop(crop['id'])
+                            st.success(f"✅ Zao {crop.get('crop_name', '')} limefutwa!")
+                            st.rerun()
+                        else:
+                            st.session_state[f'confirm_delete_crop_{crop["id"]}'] = True
+                            st.warning(f"Bonyeza tena kufuta {crop.get('crop_name', '')}")
+                st.markdown("---")
+        
+        new_page = pagination_controls(total, items_per_page, page, "crops")
+        if new_page != page:
+            st.session_state.crops_page = new_page
+            st.rerun()
+        
+        df_crops = pd.DataFrame(crops_list)
+        if 'crop_name' in df_crops.columns and 'area_hectares' in df_crops.columns:
+            fig = px.bar(df_crops, x='crop_name', y='area_hectares', color='season',
+                        title="📊 Mazao Yangu kwa Eneo",
+                        labels={'crop_name': 'Zao', 'area_hectares': 'Hekta', 'season': 'Msimu'},
+                        color_discrete_sequence=['#56ab2f', '#a8e063', '#f9ca24', '#f0932b'])
+            fig.update_layout(
+                paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
+                font=dict(color='#a8d5a2'), title_font=dict(color='#7dda58'),
+                xaxis=dict(gridcolor='rgba(125,218,88,0.1)'),
+                yaxis=dict(gridcolor='rgba(125,218,88,0.1)'),
+                legend=dict(font=dict(color='#a8d5a2')),
+            )
+            st.plotly_chart(fig, use_container_width=True)
     else:
         st.info("🌱 Bado hujaweka zao lolote. Ongeza zao lako la kwanza!")
 
@@ -454,7 +454,8 @@ def show_market_prices():
     
     prices = get_market_prices()
     if prices:
-        df = pd.DataFrame([dict(p) for p in prices])
+        prices_list = [dict(p) for p in prices]
+        df = pd.DataFrame(prices_list)
         
         col1, col2 = st.columns(2)
         with col1:
@@ -489,12 +490,21 @@ def show_market_prices():
             )
             st.plotly_chart(fig2, use_container_width=True)
         
+        page = st.session_state.get('market_page', 1)
+        items_per_page = 8
+        
+        paginated_prices, total = paginate_data(prices_list, page, items_per_page)
         st.dataframe(
-            df[['crop_name', 'price_per_kg', 'region', 'date_recorded']].rename(columns={
+            pd.DataFrame(paginated_prices)[['crop_name', 'price_per_kg', 'region', 'date_recorded']].rename(columns={
                 'crop_name': 'Zao', 'price_per_kg': 'Bei/Kg (TZS)', 'region': 'Mkoa', 'date_recorded': 'Tarehe'
             }),
             use_container_width=True, hide_index=True,
         )
+        
+        new_page = pagination_controls(total, items_per_page, page, "market")
+        if new_page != page:
+            st.session_state.market_page = new_page
+            st.rerun()
 
 def show_my_stats(user_id):
     st.markdown("### 📈 Takwimu Zangu")
@@ -504,7 +514,8 @@ def show_my_stats(user_id):
         st.info("Bado huna takwimu. Fanya utabiri wa mazao kwanza!")
         return
     
-    df = pd.DataFrame([dict(p) for p in predictions])
+    predictions_list = [dict(p) for p in predictions]
+    df = pd.DataFrame(predictions_list)
     df['created_at'] = pd.to_datetime(df['created_at'])
     
     col1, col2 = st.columns(2)
@@ -544,7 +555,6 @@ def show_my_stats(user_id):
         )
         st.plotly_chart(fig2, use_container_width=True)
     
-    # Summary metrics histogram
     fig3 = make_subplots(rows=1, cols=3, 
                           subplot_titles=("Faida (TZS)", "Mavuno (Tone)", "Hatari (%)"))
     

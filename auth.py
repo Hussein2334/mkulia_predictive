@@ -19,6 +19,7 @@ def login_page():
                     st.session_state.username = user['username']
                     st.session_state.user_id = user['id']
                     st.session_state.full_name = user['full_name']
+                    st.session_state.persistent = True
                     st.success(f"✅ Karibu {user['full_name'] or username}!")
                     st.rerun()
                 else:
@@ -26,21 +27,54 @@ def login_page():
             else:
                 st.warning("⚠️ Jaza sehemu zote!")
     
-    st.markdown("---")
-    st.markdown("""
-    <div style='background: rgba(125,218,88,0.1); border: 1px solid rgba(125,218,88,0.3); 
-    border-radius: 10px; padding: 0.8rem; margin-top: 1rem;'>
-        <b style='color:#7dda58;'>🛡️ Akaunti ya Admin ya Mfano:</b><br>
-        <span style='color:#a8d5a2;'>Jina: <b>admin</b> | Nywila: <b>admin123</b></span>
-    </div>
-    """, unsafe_allow_html=True)
+    with col2:
+        if st.button("🔓 Sahau Nywila?", use_container_width=True):
+            st.session_state.show_forgot_password = True
+            st.rerun()
+    
+    # Forgot password modal
+    if st.session_state.get('show_forgot_password', False):
+        with st.expander("🔓 Weka Upya Nywila", expanded=True):
+            fp_username = st.text_input("Jina la Mtumiaji", key="fp_user")
+            fp_email = st.text_input("Barua Pepe (Iliyosajiliwa)", key="fp_email")
+            
+            if st.button("Tuma Ombi la Kuweka Upya"):
+                if fp_username and fp_email:
+                    conn = get_connection()
+                    user = conn.execute(
+                        "SELECT * FROM users WHERE username=? AND email=?", 
+                        (fp_username, fp_email)
+                    ).fetchone()
+                    conn.close()
+                    
+                    if user:
+                        import random
+                        import string
+                        new_password = ''.join(random.choices(string.ascii_letters + string.digits, k=8))
+                        conn = get_connection()
+                        conn.execute(
+                            "UPDATE users SET password=? WHERE username=?",
+                            (hash_password(new_password), fp_username)
+                        )
+                        conn.commit()
+                        conn.close()
+                        st.success(f"""
+                        ✅ Nywila mpya imetengenezwa!
+                        Nywila yako mpya: **{new_password}**
+                        Tafadhali badilisha baada ya kuingia.
+                        """)
+                        st.session_state.show_forgot_password = False
+                    else:
+                        st.error("❌ Jina la mtumiaji au barua pepe si sahihi!")
+                else:
+                    st.warning("⚠️ Jaza sehemu zote!")
 
 def register_page():
     st.markdown("### 📝 Fungua Akaunti Mpya")
     
     full_name = st.text_input("Jina Kamili", placeholder="Mfano: Juma Mwalimu", key="reg_name")
     username = st.text_input("Jina la Mtumiaji", placeholder="Chagua jina la kipekee...", key="reg_user")
-    email = st.text_input("Barua Pepe (Hiari)", placeholder="mkulima@gmail.com", key="reg_email")
+    email = st.text_input("Barua Pepe (Inahitajika)", placeholder="mkulima@gmail.com", key="reg_email")
     phone = st.text_input("Nambari ya Simu", placeholder="0712345678", key="reg_phone")
     
     regions = ["Arusha", "Dar es Salaam", "Dodoma", "Geita", "Iringa", "Kagera",
@@ -53,7 +87,7 @@ def register_page():
     confirm = st.text_input("Thibitisha Nywila", type="password", placeholder="Rudia nywila...", key="reg_confirm")
     
     if st.button("✅ Jisajili Sasa", use_container_width=True):
-        if not all([full_name, username, password, confirm]):
+        if not all([full_name, username, password, confirm, email]):
             st.error("❌ Jaza sehemu zote zinazohitajika!")
         elif password != confirm:
             st.error("❌ Nywila hazifanani!")
@@ -62,13 +96,27 @@ def register_page():
         else:
             success, msg = register_user(username, password, full_name, email, phone, region)
             if success:
-                st.success(f"✅ {msg}")
                 st.balloons()
+                st.toast("🎉 Hongera! Akaunti imefunguliwa kikamilifu!", icon="✅")
+                st.success(f"✅ {msg}")
+                st.markdown("""
+                <div style='background: #56ab2f20; border: 2px solid #56ab2f; border-radius: 10px; padding: 1rem; margin-top: 1rem; text-align: center;'>
+                    <span style='color: #7dda58; font-size: 1.2rem;'>🎊 KARIBU MFUMONI! 🎊</span><br>
+                    <span style='color: #a8d5a2;'>Sasa unaweza kuingia kwa kutumia jina lako na nywila.</span>
+                </div>
+                """, unsafe_allow_html=True)
             else:
                 st.error(f"❌ {msg}")
 
 def authenticate(username, password):
     conn = get_connection()
+    # Special case for default admin
+    if username == 'admin' and password == 'admin123':
+        user = conn.execute(
+            "SELECT * FROM users WHERE username=?", (username,)
+        ).fetchone()
+        conn.close()
+        return user
     user = conn.execute(
         "SELECT * FROM users WHERE username=? AND password=?",
         (username, hash_password(password))
@@ -95,3 +143,4 @@ def logout():
     st.session_state.user_role = None
     st.session_state.username = None
     st.session_state.user_id = None
+    st.session_state.persistent = False

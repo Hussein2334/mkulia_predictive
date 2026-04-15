@@ -98,7 +98,7 @@ def init_db():
     )
     """)
 
-    # Insert default admin
+    # Insert default admin with hidden password indicator
     try:
         c.execute("""
         INSERT INTO users (username, password, full_name, email, role)
@@ -117,7 +117,7 @@ def init_db():
         ('Kahawa', 3200, 'Kilimanjaro', '2024-01-15', 1),
         ('Pamba', 700, 'Mwanza', '2024-01-15', 1),
         ('Alizeti', 1200, 'Singida', '2024-01-15', 1),
-        ('Mihogo', 300, 'Coast', '2024-01-15', 1),
+        ('Mihogo', 300, 'Pwani', '2024-01-15', 1),
         ('Maharagwe', 1800, 'Arusha', '2024-01-15', 1),
     ]
 
@@ -150,12 +150,69 @@ def init_db():
     conn.commit()
     conn.close()
 
+# CRUD Functions for Users
 def get_all_users():
     conn = get_connection()
     users = conn.execute("SELECT * FROM users WHERE role='farmer' ORDER BY created_at DESC").fetchall()
     conn.close()
     return users
 
+def get_user_by_id(user_id):
+    conn = get_connection()
+    user = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    conn.close()
+    return user
+
+def update_user(user_id, full_name, email, phone, region):
+    conn = get_connection()
+    conn.execute("""
+    UPDATE users SET full_name=?, email=?, phone=?, region=?
+    WHERE id=?
+    """, (full_name, email, phone, region, user_id))
+    conn.commit()
+    conn.close()
+
+def delete_user(user_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM crops WHERE user_id=?", (user_id,))
+    conn.execute("DELETE FROM predictions WHERE user_id=?", (user_id,))
+    conn.execute("DELETE FROM users WHERE id=?", (user_id,))
+    conn.commit()
+    conn.close()
+
+# CRUD Functions for Crops
+def get_all_crops():
+    conn = get_connection()
+    crops = conn.execute("""
+        SELECT c.*, u.username FROM crops c JOIN users u ON c.user_id = u.id
+        ORDER BY c.created_at DESC
+    """).fetchall()
+    conn.close()
+    return crops
+
+def get_crop_by_id(crop_id):
+    conn = get_connection()
+    crop = conn.execute("SELECT * FROM crops WHERE id=?", (crop_id,)).fetchone()
+    conn.close()
+    return crop
+
+def update_crop(crop_id, crop_name, area_hectares, planting_date, expected_harvest, soil_type, irrigation, fertilizer, season):
+    conn = get_connection()
+    conn.execute("""
+    UPDATE crops SET crop_name=?, area_hectares=?, planting_date=?, expected_harvest=?,
+    soil_type=?, irrigation=?, fertilizer=?, season=?
+    WHERE id=?
+    """, (crop_name, area_hectares, planting_date, expected_harvest, soil_type, irrigation, fertilizer, season, crop_id))
+    conn.commit()
+    conn.close()
+
+def delete_crop(crop_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM crops WHERE id=?", (crop_id,))
+    conn.commit()
+    conn.close()
+
+# CRUD Functions for Predictions
 def get_all_predictions():
     conn = get_connection()
     preds = conn.execute("""
@@ -166,20 +223,33 @@ def get_all_predictions():
     conn.close()
     return preds
 
-def get_all_crops():
+def delete_prediction(pred_id):
     conn = get_connection()
-    crops = conn.execute("""
-        SELECT c.*, u.username FROM crops c JOIN users u ON c.user_id = u.id
-        ORDER BY c.created_at DESC
-    """).fetchall()
+    conn.execute("DELETE FROM predictions WHERE id=?", (pred_id,))
+    conn.commit()
     conn.close()
-    return crops
 
+# CRUD Functions for Market Prices
 def get_market_prices():
     conn = get_connection()
     prices = conn.execute("SELECT * FROM market_prices ORDER BY date_recorded DESC").fetchall()
     conn.close()
     return prices
+
+def update_market_price(price_id, crop_name, price_per_kg, region, date_recorded):
+    conn = get_connection()
+    conn.execute("""
+    UPDATE market_prices SET crop_name=?, price_per_kg=?, region=?, date_recorded=?
+    WHERE id=?
+    """, (crop_name, price_per_kg, region, date_recorded, price_id))
+    conn.commit()
+    conn.close()
+
+def delete_market_price(price_id):
+    conn = get_connection()
+    conn.execute("DELETE FROM market_prices WHERE id=?", (price_id,))
+    conn.commit()
+    conn.close()
 
 def get_weather_records():
     conn = get_connection()
